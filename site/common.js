@@ -49,74 +49,37 @@
   window.addEventListener('redschool:content-ready', sync);
   document.addEventListener('fullscreenchange', sync);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel.classList.contains('expanded')) exitView(); });
-  // model-viewer 4.x: reveal принимает только auto или manual.
-  // При manual для пользовательской кнопки требуется явный dismissPoster().
-  const posterButton = model?.querySelector('.model-poster');
+  const frame = document.getElementById('school-scene');
+  const poster = model.querySelector('.model-poster');
+  const progress = model.querySelector('.model-progress');
+  const bar = progress.querySelector('.model-progress-bar');
   const status = document.getElementById('model-status');
-  let modelLoading = false;
-  let modelLoaded = false;
-  let waitHandle = null;
-
-  function showModelStatus(message, isError = false) {
-    if (!status) return;
-    status.textContent = message;
-    status.hidden = !message;
-    status.classList.toggle('is-error', isError);
+  let loading = false, ready = false, timer;
+  function fail(message) {
+    clearTimeout(timer); loading = false; ready = false;
+    frame.hidden = true; frame.removeAttribute('src');
+    poster.hidden = false; poster.disabled = false; progress.hidden = true;
+    poster.querySelector('strong').textContent = 'Попробовать снова';
+    status.textContent = message; status.hidden = false; status.classList.add('is-error');
   }
-
-  function loadModel() {
-    if (!model || modelLoading || modelLoaded) return;
-    modelLoading = true;
-    if (posterButton) {
-      posterButton.disabled = true;
-      const label = posterButton.querySelector('.poster-label strong');
-      if (label) label.textContent = copy('model.loadingPoster', 'Загружаем реконструкцию…');
-    }
-    showModelStatus(copy('model.preparing', 'Подготавливаем 3D-просмотрщик…'));
-    // Если CDN недоступен, не оставляем посетителя с бесконечной загрузкой.
-    waitHandle = setTimeout(() => {
-      if (!modelLoaded) showModelStatus(copy('model.slow', 'Модель долго загружается. Проверьте соединение и доступность файла red_school1_2.glb.'), true);
-    }, 20000);
-    customElements.whenDefined('model-viewer').then(() => {
-      if (!modelLoaded) {
-        showModelStatus(copy('model.loading', 'Загрузка 3D-модели…'));
-        model.dismissPoster();
-      }
-    });
-  }
-
-  posterButton?.addEventListener('click', loadModel);
-  model?.addEventListener('load', () => {
-    modelLoaded = true;
-    modelLoading = false;
-    if (waitHandle) clearTimeout(waitHandle);
-    showModelStatus('');
+  poster.addEventListener('click', () => {
+    if (loading || ready) return;
+    loading = true; poster.disabled = true; progress.hidden = false; bar.style.width = '5%';
+    status.classList.remove('is-error'); status.hidden = false; status.textContent = 'Загрузка реконструкции…';
+    frame.src = './red-school-viewer/location.html?embed=1';
+    frame.hidden = false;
+    timer = setTimeout(() => fail('Не удалось загрузить сцену. Проверьте соединение и попробуйте снова.'), 90000);
   });
-  model?.addEventListener('error', event => {
-    console.error('Не удалось открыть 3D-модель:', event.detail || event);
-    if (waitHandle) clearTimeout(waitHandle);
-    modelLoading = false;
-    if (posterButton) {
-      posterButton.disabled = false;
-      const label = posterButton.querySelector('.poster-label strong');
-      if (label) label.textContent = copy('model.retry', 'Попробовать загрузить 3D снова');
+  window.addEventListener('message', e => {
+    if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
+    const d = e.data;
+    if (d?.type === 'school:escape' && panel.classList.contains('expanded')) exitView();
+    if (!loading) return;
+    if (d?.type === 'school:progress') bar.style.width = `${Math.max(5, Math.min(95, d.value * 100))}%`;
+    if (d?.type === 'school:error') fail('Не удалось загрузить 3D-сцену. Попробуйте снова.');
+    if (d?.type === 'school:ready') {
+      clearTimeout(timer); loading = false; ready = true;
+      poster.hidden = true; progress.hidden = true; status.hidden = true;
     }
-    if (typeof model.showPoster === 'function') model.showPoster();
-    showModelStatus(copy('model.failed', 'Не удалось загрузить 3D-модель. Убедитесь, что файл red_school1_2.glb лежит рядом с index.html, а сайт открыт через http://localhost или HTTPS.'), true);
-  });
-  window.addEventListener('school:modelviewer-error', event => {
-    if (waitHandle) clearTimeout(waitHandle);
-    modelLoading = false;
-    if (posterButton) {
-      posterButton.disabled = false;
-      const label = posterButton.querySelector('.poster-label strong');
-      if (label) label.textContent = copy('model.unavailable', 'Библиотека 3D недоступна');
-    }
-    showModelStatus(copy('model.cdnError', 'Библиотека 3D-просмотра недоступна. Проверьте интернет или блокировку Google CDN и cdnjs.'), true);
-    console.error('model-viewer CDN:', event.detail);
-  });
-  model?.addEventListener('progress', e => {
-    const bar = model.querySelector('.model-progress-bar');
-    if (bar) bar.style.width = `${Math.round((e.detail?.totalProgress ?? 0) * 100)}%`;
   });
 })();

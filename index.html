@@ -13,7 +13,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&amp;family=Manrope:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
 <link href="./site/style.css" rel="stylesheet"/>
 <script defer="" src="./site/common.js"></script><script defer="True" src="./site/content-loader.js"></script>
-<script src="./site/model-viewer-loader.js" type="module"></script>
+
 </head>
 <body class="page-home">
 <a class="skip-link" href="#content">К содержимому</a>
@@ -34,10 +34,11 @@
 <div aria-label="3D-реконструкция Красной школы" class="model-section" id="model-section" role="region">
 <div class="model-topline"><div><span class="topline-dot"></span><span data-content="home.model.topline"> ИНТЕРАКТИВНАЯ РЕКОНСТРУКЦИЯ</span></div><div data-content="home.model.period">ОБЛИК ЗДАНИЯ · ОК. 1906–1910</div></div>
 <div class="model-stage" id="model-stage">
-<model-viewer alt="Трёхмерная реконструкция Красной школы в Пронске" ar-status="not-presenting" camera-controls="" data-content-alt="home.model.alt" data-content-poster="home.model.poster" data-content-src="home.model.src" environment-image="neutral" exposure="1" id="school-model" interaction-prompt="auto" loading="auto" poster="./галерея/photo_1.jpg" reveal="manual" shadow-intensity="1" src="./red_school1_2.glb" touch-action="pan-y">
-<button aria-label="Загрузить интерактивную 3D-модель" class="model-poster" slot="poster" type="button"><span aria-hidden="true" class="poster-play">↻</span><span class="poster-label"><strong data-content="home.model.cta">Исследовать здание в 3D</strong><small data-content="home.model.hint">Нажмите, чтобы загрузить модель · вращайте для осмотра</small></span></button>
-<div class="model-progress" slot="progress-bar"><div class="model-progress-bar"></div></div>
-</model-viewer>
+<div id="school-model" class="scene-viewer">
+<iframe id="school-scene" title="Интерактивная реконструкция Красной школы" allowfullscreen hidden></iframe>
+<button aria-label="Загрузить интерактивную 3D-модель" class="model-poster" type="button"><span aria-hidden="true" class="poster-play">↻</span><span class="poster-label"><strong data-content="home.model.cta">Исследовать здание в 3D</strong><small data-content="home.model.hint">Нажмите, чтобы загрузить модель · вращайте для осмотра</small></span></button>
+<div class="model-progress" hidden><div class="model-progress-bar"></div></div>
+</div>
 <div aria-live="polite" class="model-status" hidden="" id="model-status" role="status"></div>
 <div class="model-controls"><button aria-label="Развернуть 3D-просмотрщик" class="model-tool" id="expand-model" title="Развернуть на всё окно" type="button"><span aria-hidden="true">⤢</span> <span class="tool-label">Развернуть</span></button><button aria-label="Включить полноэкранный режим" class="model-tool" id="fullscreen-model" title="Полноэкранный режим" type="button"><span aria-hidden="true">⛶</span> <span class="tool-label">Полный экран</span></button></div>
 <button aria-label="Закрыть развёрнутый просмотр" class="model-close" id="close-model" type="button">✕</button>

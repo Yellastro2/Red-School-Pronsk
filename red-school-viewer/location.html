@@ -1,0 +1,824 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Красная школа — 3D-обзор</title>
+<style>
+
+html,body {
+  margin:0;
+  height:100%;
+  overflow:hidden;
+  background:#d9e7ec;
+  font-family:system-ui,sans-serif}
+canvas {
+  display:block}
+#hud {
+  position:absolute;
+  top:18px;
+  left:18px;
+  color:#fff;
+  background:#172b2bc9;
+  padding:16px 19px;
+  border-radius:12px;
+  max-width:310px;
+  pointer-events:none}
+#hud strong {
+  font-size:17px}
+#hud p {
+  font-size:13px;
+  line-height:1.55;
+  margin:7px 0 0;
+  color:#e5efeb}
+#error {
+  position:absolute;
+  top:50%;
+  left:50%;
+  transform:translate(-50%,-50%);
+  color:white;
+  background:#742f2f;
+  padding:20px;
+  max-width:80%;
+  display:none}
+@media(max-width:600px) { #hud { top:10px; left:10px; right:10px; max-width:none; padding:10px 14px; } }
+</style>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
+</head>
+<body>
+
+<div id="hud"><strong>Красная школа · Пронск</strong><p>ЛКМ — вращение вокруг школы · Колесо — масштаб · ПКМ — сдвиг обзора. На телефоне — жесты.</p></div>
+<div id="error"></div>
+<script>
+const embedded = new URLSearchParams(location.search).has('embed');
+function notify(type, value) { if (embedded) parent.postMessage({type,value},location.origin); }
+if (embedded) document.getElementById('hud').style.display='none';
+addEventListener('error',()=>notify('school:error'));
+addEventListener('unhandledrejection',()=>notify('school:error'));
+addEventListener('keydown',e=>{if(e.key==='Escape')notify('school:escape')});
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+const scene=new THREE.Scene();
+scene.background=new THREE.Color('#d5e7ee');
+scene.fog=new THREE.Fog('#d5e7ee',135,340);
+const mobile=matchMedia("(pointer: coarse)").matches;
+const renderer=new THREE.WebGLRenderer({
+  antialias:true
+});
+renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1.25:2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.35;
+document.body.appendChild(renderer.domElement);
+const camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.1,600);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true;
+controls.dampingFactor=.075;
+controls.minPolarAngle=.08;
+controls.maxPolarAngle=Math.PI/2-.025;
+controls.screenSpacePanning=false;
+controls.enablePan=true;
+controls.mouseButtons={LEFT:THREE.MOUSE.ROTATE,MIDDLE:THREE.MOUSE.DOLLY,RIGHT:THREE.MOUSE.PAN};
+controls.addEventListener('change',()=>{
+  // Keep the orbit target above ground, including when panning.
+  if(controls.target.y<.15)controls.target.y=.15;
+});
+scene.add(new THREE.HemisphereLight('#e5f4ff','#80976a',2.2));
+const sun=new THREE.DirectionalLight('#fff1d2',3);
+sun.position.set(-35,70,25);
+sun.castShadow=true;
+sun.shadow.mapSize.set(mobile?1024:2048,mobile?1024:2048);
+sun.shadow.camera.left=-90;
+sun.shadow.camera.right=90;
+sun.shadow.camera.top=90;
+sun.shadow.camera.bottom=-90;
+sun.shadow.normalBias=.035;
+scene.add(sun);
+const mat=(color,roughness=1)=>new THREE.MeshStandardMaterial({
+  color,roughness
+});
+const grass=mat('#78985a'),pathmat=mat('#c5ad84'),wood=mat('#95734d'),woodDark=mat('#76573a');
+// Terrain and landscaping are procedural and never modify the school's GLB.
+const terrainGroup=new THREE.Group();
+terrainGroup.name='Terrain — separate from original school';
+scene.add(terrainGroup);
+let terrainMesh;
+let slopeStart=25;
+// Road runs along X. The school is on -Z, the opposite houses on +Z.
+// Keep the original widening of the plateau towards the church (+X).
+// Behind the houses a second slope begins near the far +Z map edge.
+let plateauWidenFromX=0;
+const oppositeSlopeStart=125;
+const pokrovkaTipX=-185;
+const groundHeight=(x,z)=>{
+  const progress=THREE.MathUtils.clamp((x-plateauWidenFromX)/155,0,1);
+  const eased=progress*progress*(3-2*progress);
+  const localSlopeStart=slopeStart-42*eased;
+
+  // Pokrovka (-X): a semicircular crest closes the two sides of the hill.
+  // Its endpoints are tangent to both longitudinal slope edges, so the
+  // plateau narrows smoothly and the road reaches the slope only at its end.
+  const capZ=(slopeStart+oppositeSlopeStart)/2;
+  const capRadius=(oppositeSlopeStart-slopeStart)/2;
+  const capCenterX=pokrovkaTipX+capRadius;
+  const t=x<capCenterX
+    ?Math.max(0,Math.hypot(x-capCenterX,z-capZ)-capRadius)
+    :Math.max(0,localSlopeStart-z,z-oppositeSlopeStart);
+  const descent=t<=0?0:Math.min(28,Math.pow(t,1.22)*.54);
+  const undulation=(Math.sin(x*.13+z*.08)+Math.sin(x*.21-z*.12)*.5)*.24;
+  return -descent+(t>0?undulation*Math.min(1,t/7):0);
+};
+function buildTerrain(){
+  const geo=new THREE.PlaneGeometry(370,320,185,160);
+  geo.rotateX(-Math.PI/2);
+  geo.translate(-25,0,0);
+  const p=geo.attributes.position;
+  for(let i=0;i<p.count;i++)p.setY(i,groundHeight(p.getX(i),p.getZ(i)));
+  geo.computeVertexNormals();
+  terrainMesh=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:'#78985a',roughness:1,side:THREE.DoubleSide}));
+  terrainMesh.receiveShadow=true;
+  terrainGroup.add(terrainMesh);
+}
+const environment=new THREE.Group();
+environment.name='Low-poly environment (separate from school)';
+scene.add(environment);
+const box=(w,h,d,m,x,y,z)=>{
+  const a=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);
+  a.position.set(x,y,z);
+  a.castShadow=true;
+  a.receiveShadow=true;
+  environment.add(a);
+  return a
+};
+let schoolCenter={x:0,z:0};
+let bounds={
+  minX:-14,maxX:14,minZ:-11,maxZ:11
+},schoolBox=null,groundY=0;
+const rand=(n)=>{
+  let x=Math.sin(n*127.1+23.4)*43758.5453;
+  return x-Math.floor(x)
+};
+function makeEnvironment(){
+  const {minX,maxX,minZ,maxZ}=bounds;
+  // Rear hillside on -Z, entrance and accurately aligned porch path on +Z.
+  const midX=(minX+maxX)/2;
+  slopeStart=minZ-24;
+  plateauWidenFromX=midX;
+  buildTerrain();
+  const fx1=minX-23,fx2=maxX+23,fz1=slopeStart+1.8;
+  const fz2=maxZ+11;
+  // The GLB porch columns are centered at X=-12.10, Z=12.67 before centering.
+  const porchX=-12.10-schoolCenter.x;
+  const porchZ=12.67-schoolCenter.z;
+  // Closely spaced pointed timber pickets with two horizontal cross rails.
+  // Everything belongs to the environment group, never to the school GLB.
+  const picketMaterial=new THREE.MeshStandardMaterial({color:'#a79a7f',roughness:1});
+  const picketTipGeometry=new THREE.ConeGeometry(.135,.23,4);
+  function fenceLine(x1,z1,x2,z2,gap=false){
+    const dx=x2-x1,dz=z2-z1,len=Math.hypot(dx,dz);
+    const ux=dx/len,uz=dz/len;
+    const spacing=.30; // narrow gaps, like the reference photo
+    const count=Math.ceil(len/spacing);
+    const isGate=(x,z)=>gap&&Math.abs(x-porchX)<1.9;
+    for(let i=0;i<=count;i++){
+      const t=i/count,x=x1+dx*t,z=z1+dz*t;
+      if(isGate(x,z))continue;
+      const y=groundHeight(x,z);
+      const slat=box(.205,1.43,.115,picketMaterial,x,y+.715,z);
+      slat.rotation.y=-Math.atan2(uz,ux);
+      const tip=new THREE.Mesh(picketTipGeometry,picketMaterial);
+      tip.position.set(x,y+1.545,z);
+      tip.rotation.y=Math.PI/4;
+      tip.castShadow=true;
+      environment.add(tip);
+    }
+    // Rail segments stop at the entrance gap; rails are behind the pickets.
+    const gateT=gap?(porchX-x1)/dx:.5;
+    const halfGap=gap?1.9/Math.abs(dx):0;
+    const segments=gap?[[0,Math.max(0,gateT-halfGap)],[Math.min(1,gateT+halfGap),1]]:[[0,1]];
+    for(const [a,b] of segments){
+      if(b<=a)continue;
+      const length=len*(b-a);
+      const x=x1+dx*(a+b)/2,z=z1+dz*(a+b)/2;
+      for(const h of [.37,1.12]){
+        const rail=box(length,.115,.14,woodDark,x,groundHeight(x,z)+h,z);
+        rail.rotation.y=-Math.atan2(uz,ux);
+      }
+    }
+  }
+  fenceLine(fx1,fz1,fx2,fz1);
+  fenceLine(fx1,fz2,fx2,fz2,true);
+  fenceLine(fx1,fz1,fx1,fz2);
+  fenceLine(fx2,fz1,fx2,fz2);
+  const pathStart=porchZ+0.8;
+  const path=new THREE.Mesh(new THREE.PlaneGeometry(3.2,Math.max(3,fz2-pathStart)),pathmat);
+  path.rotation.x=-Math.PI/2;
+  path.position.set(porchX,.035,(fz2+pathStart)/2);
+  path.receiveShadow=true;
+  environment.add(path);
+
+  // Long village road: a SINGLE continuous triangulated surface with vertex colours.
+  // No overlapping coplanar ribbons: avoids depth-buffer z-fighting.
+  const roadZ=fz2+6.0;
+  const roadStart=-206, roadEnd=156; // terrain spans X = -210..160
+  const roadWidth=7.2;
+  const roadGroup=new THREE.Group();
+  roadGroup.name='Village dirt road — single surface, separate from school';
+  environment.add(roadGroup);
+  const roadPalette=['#a38d6b','#978060','#b09a76','#826d52','#bca581','#89936c'];
+  const roadSegments=362, across=24;
+  const roadVertices=[],roadColors=[],roadIndices=[];
+  const roadColor=new THREE.Color();
+  function roadCenter(x){return roadZ+.24*Math.sin(x*.045)+.12*Math.sin(x*.13);}
+  function roadHalfWidth(x){return roadWidth*.5*(.96+.04*Math.sin(x*.17));}
+  function roadSurfaceY(x,z){return groundHeight(x,z)+.14;}
+  for(let i=0;i<=roadSegments;i++){
+    const x=roadStart+(roadEnd-roadStart)*i/roadSegments;
+    for(let j=0;j<=across;j++){
+      const v=j/across*2-1;
+      const z=roadCenter(x)+v*roadHalfWidth(x);
+      roadVertices.push(x,roadSurfaceY(x,z),z);
+      const d=Math.abs(v*roadWidth*.5);
+      // Two wheel ruts, worn shoulders, grassy central strip, mottled soil.
+      let col=d>3.18?roadPalette[5]:d<.70?roadPalette[2]:roadPalette[0];
+      if(Math.abs(d-2.02)<.36)col=roadPalette[3];
+      else if(Math.abs(d-2.02)<.85)col=roadPalette[1];
+      roadColor.set(col);
+      const noise=(rand(i*31+j*19+72)-.5)*.15;
+      const wave=Math.sin(x*.7+j*2.7)*.035;
+      roadColor.multiplyScalar(1+noise+wave);
+      roadColors.push(roadColor.r,roadColor.g,roadColor.b);
+      if(i<roadSegments&&j<across){
+        const k=i*(across+1)+j;
+        roadIndices.push(k,k+1,k+across+1,k+1,k+across+2,k+across+1);
+      }
+    }
+  }
+  const roadGeometry=new THREE.BufferGeometry();
+  roadGeometry.setAttribute('position',new THREE.Float32BufferAttribute(roadVertices,3));
+  roadGeometry.setAttribute('color',new THREE.Float32BufferAttribute(roadColors,3));
+  roadGeometry.setIndex(roadIndices);
+  roadGeometry.computeVertexNormals();
+  const roadMesh=new THREE.Mesh(roadGeometry,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,side:THREE.DoubleSide}));
+  roadMesh.receiveShadow=true;
+  roadGroup.add(roadMesh);
+  const gravelMats=['#c5b69a','#8e8572','#b5a68c','#d0bea0'].map(c=>mat(c));
+  const vergeMats=['#6c8c51','#819b60','#a4a17a'].map(c=>mat(c));
+  const pebbleGeo=new THREE.IcosahedronGeometry(1,0);
+  for(let i=0;i<1650;i++){
+    const x=roadStart+rand(i*13+801)*(roadEnd-roadStart);
+    const z=roadCenter(x)+(rand(i*13+802)-.5)*(roadWidth+1.6);
+    const edge=Math.abs(z-roadCenter(x))>roadWidth*.40;
+    const isGrass=edge&&rand(i*13+803)>.47;
+    const r=(isGrass?.07:.025)+rand(i*13+804)*(isGrass?.18:.095);
+    const mesh=new THREE.Mesh(pebbleGeo,isGrass?vergeMats[i%3]:gravelMats[i%4]);
+    mesh.scale.set(r*(1+rand(i+805)),isGrass?r*.6:r*.20,r*(.7+rand(i+806)));
+    mesh.position.set(x,roadSurfaceY(x,z)+.018,z);
+    mesh.rotation.y=rand(i+807)*Math.PI;
+    roadGroup.add(mesh);
+  }
+  for(let i=0;i<225;i++){
+    const x=roadStart+rand(i*19+900)*(roadEnd-roadStart);
+    const z=roadCenter(x)+(rand(i*19+901)-.5)*1.5;
+    const r=.10+rand(i+902)*.24;
+    const tuft=new THREE.Mesh(new THREE.ConeGeometry(r,.12+rand(i+903)*.23,4),vergeMats[i%3]);
+    tuft.position.set(x,roadSurfaceY(x,z)+.12,z);roadGroup.add(tuft);
+  }
+
+  const trunk=mat('#806044');
+  const leafMats=['#547e48','#6c9455','#7c9a60','#466f4a','#93a967'].map(c=>mat(c));
+  const pineMats=['#385d42','#496c49','#56764b'].map(c=>mat(c));
+  const bushMats=['#64864a','#7c9c57','#527a46'].map(c=>mat(c));
+  const grassMats=['#8aa765','#648c4b','#a1b77b','#6d9052'].map(c=>mat(c));
+  const cylinder=(r1,r2,h,m,x,y,z,sides=7)=>{
+    const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,h,sides),m);
+    mesh.position.set(x,y,z);mesh.castShadow=true;environment.add(mesh);return mesh;
+  };
+  const crown=(r,h,m,x,y,z,detail=0)=>{
+    const mesh=new THREE.Mesh(new THREE.IcosahedronGeometry(r,detail),m);
+    mesh.scale.y=h/r;mesh.position.set(x,y,z);mesh.castShadow=true;environment.add(mesh);
+  };
+  function plantTree(x,z,i){
+    const y=groundHeight(x,z),type=i%5;
+    const scale=.8+rand(i*17+2)*.7;
+    if(type===0||type===3){
+      const h=(6+rand(i*7)*3)*scale;
+      cylinder(.11*scale,.24*scale,h*.57,trunk,x,y+h*.285,z);
+      for(let j=0;j<3;j++){
+        const cone=new THREE.Mesh(new THREE.ConeGeometry((1.7-j*.25)*scale,(3.3-j*.2)*scale,7),pineMats[(i+j)%3]);
+        cone.position.set(x,y+h*.46+j*1.1*scale,z);cone.castShadow=true;environment.add(cone);
+      }
+    }else{
+      const h=(5+rand(i*11)*4)*scale;
+      cylinder(.13*scale,.27*scale,h*.75,trunk,x,y+h*.375,z);
+      crown(2.1*scale,2.0*scale,leafMats[i%5],x,y+h*.83,z);
+      crown(1.4*scale,1.45*scale,leafMats[(i+2)%5],x-.85*scale,y+h*.7,z+.5*scale);
+      crown(1.35*scale,1.4*scale,leafMats[(i+3)%5],x+.9*scale,y+h*.75,z-.4*scale);
+    }
+  }
+  function plantBush(x,z,i){
+    const y=groundHeight(x,z),r=.65+rand(i*9)*.8;
+    crown(r,r*.7,bushMats[i%3],x,y+r*.48,z);
+    if(i%3===0)crown(r*.7,r*.55,bushMats[(i+1)%3],x+r*.65,y+r*.35,z+.2);
+  }
+  // Three period-inspired low-poly Russian timber houses, independent of school GLB.
+  // All facades are parallel to the school; front elevation faces +Z.
+  const cottageGroup=new THREE.Group();
+  cottageGroup.name='Historic timber houses (procedural)';
+  environment.add(cottageGroup);
+  const timberColors=['#92704d','#ad8960','#786047'];
+  const roofColors=['#827764','#776a55','#69665b'];
+  const trimColors=['#d7c6a5','#c6b38d','#c8b79c'];
+  function housePart(geo,material,parent,x,y,z){
+    const o=new THREE.Mesh(geo,material);o.position.set(x,y,z);
+    o.castShadow=true;o.receiveShadow=true;parent.add(o);return o;
+  }
+  function buildHistoricHouse(site,index){
+    const house=new THREE.Group();
+    house.position.set(site.x,groundHeight(site.x,site.z),site.z);
+    cottageGroup.add(house);
+    const w=site.w,d=site.d,h=site.h;
+    const wood=mat(timberColors[index]),dark=mat(['#654b37','#795a40','#574737'][index]);
+    const roof=mat(roofColors[index]),trim=mat(trimColors[index]);
+    const glass=mat('#33444a'),stone=mat('#777368');
+    const wallBase=.36, eave=wallBase+h+.20,ridge=eave+w*.43;
+    housePart(new THREE.BoxGeometry(w+.4,.45,d+.4),stone,house,0,.20,0);
+    housePart(new THREE.BoxGeometry(w-.12,h,d-.12),wood,house,0,wallBase+h/2,0);
+    // Visible timber courses and extended corner joints.
+    for(let k=0;k<Math.round(h/.27);k++){
+      const y=wallBase+.12+k*.27;
+      for(const z of [-d/2,d/2]){
+        const log=housePart(new THREE.CylinderGeometry(.145,.145,w+.45,6),wood,house,0,y,z);
+        log.rotation.z=Math.PI/2;
+      }
+      for(const x of [-w/2,w/2]){
+        const log=housePart(new THREE.CylinderGeometry(.145,.145,d+.45,6),wood,house,x,y,0);
+        log.rotation.x=Math.PI/2;
+      }
+    }
+    // Real gables with two roof slopes; ridge runs along depth (Z).
+    const roofRun=w/2+.68,roofRise=ridge-eave;
+    const slant=Math.hypot(roofRun,roofRise);
+    for(const side of [-1,1]){
+      const panel=housePart(new THREE.BoxGeometry(slant,.16,d+1.25),roof,house,
+        side*roofRun/2,(ridge+eave)/2,0);
+      panel.rotation.z=-side*Math.atan2(roofRise,roofRun);
+      // Sparse low-poly seams on the plank roof.
+      for(let j=1;j<7;j++){
+        const seam=housePart(new THREE.BoxGeometry(slant,.025,.045),dark,house,
+          side*roofRun/2,(ridge+eave)/2,-(d+1.15)/2+j*(d+1.15)/7);
+        seam.rotation.z=panel.rotation.z;
+      }
+    }
+    const shape=new THREE.Shape();shape.moveTo(-w/2,eave);shape.lineTo(w/2,eave);shape.lineTo(0,ridge);shape.closePath();
+    const gableMat=mat(timberColors[index]);gableMat.side=THREE.DoubleSide;
+    for(const z of [-d/2-.025,d/2+.025])housePart(new THREE.ShapeGeometry(shape),gableMat,house,0,0,z);
+    // Diagonal decorative boards on the front pediment.
+    for(let k=-3;k<=3;k++){
+      const x=k*w/9;
+      const top=eave+(ridge-eave)*(1-Math.abs(x)/(w/2));
+      const stripe=housePart(new THREE.BoxGeometry(.075,Math.max(.15,top-eave-.2),.07),trim,house,x,(top+eave)/2,d/2+.09);
+      stripe.rotation.z=.30;
+    }
+    // Carved-look low-poly window surrounds and shutters.
+    function window(x,y,z,side=false){
+      const g=new THREE.Group();g.position.set(x,y,z);
+      if(side)g.rotation.y=Math.PI/2;
+      house.add(g);
+      housePart(new THREE.BoxGeometry(1.38,1.58,.13),trim,g,0,0,0);
+      housePart(new THREE.BoxGeometry(1.03,1.24,.15),glass,g,0,0,.09);
+      housePart(new THREE.BoxGeometry(.085,1.28,.19),trim,g,0,0,.19);
+      housePart(new THREE.BoxGeometry(1.07,.08,.19),trim,g,0,0,.19);
+      for(const sx of [-.72,.72]){
+        housePart(new THREE.BoxGeometry(.22,1.45,.12),dark,g,sx,0,.03);
+        for(let k=0;k<3;k++)housePart(new THREE.BoxGeometry(.26,.09,.13),trim,g,sx,-.47+k*.47,.11);
+      }
+      housePart(new THREE.BoxGeometry(1.65,.18,.24),trim,g,0,.85,.07);
+      housePart(new THREE.BoxGeometry(1.65,.14,.26),trim,g,0,-.84,.09);
+    }
+    const frontZ=d/2+.13;
+    const windowCount=index===0?3:index===1?4:2;
+    for(let k=0;k<windowCount;k++){
+      const x=(k-(windowCount-1)/2)*(w/(windowCount+1));
+      window(x,wallBase+h*.59,frontZ);
+    }
+    window(w/2+.13,wallBase+h*.57,-d*.13,true);
+    // Ornamental attic window in the pediment.
+    housePart(new THREE.BoxGeometry(.92,1.04,.12),trim,house,0,eave+.73,d/2+.12);
+    housePart(new THREE.BoxGeometry(.65,.78,.14),glass,house,0,eave+.73,d/2+.21);
+    housePart(new THREE.BoxGeometry(.07,.82,.16),trim,house,0,eave+.73,d/2+.30);
+    // Side entrance and timber steps, distinct from front window elevation.
+    const sideX=w/2+.14,doorZ=d*.22;
+    const door=housePart(new THREE.BoxGeometry(.14,2.1,1.05),dark,house,sideX,1.5,doorZ);
+    for(let k=0;k<3;k++)housePart(new THREE.BoxGeometry(.8,.19,1.55+k*.24),wood,house,
+      sideX+.4+k*.37,.12+k*.18,doorZ);
+    // Simple decorative corner braces.
+    for(const x of [-w/2+.12,w/2-.12]){
+      for(const z of [-d/2-.19,d/2+.19]){
+        const pillar=housePart(new THREE.BoxGeometry(.19,h,.19),dark,house,x,wallBase+h/2,z);
+        for(let k=0;k<3;k++)housePart(new THREE.BoxGeometry(.28,.11,.22),trim,house,x,wallBase+.6+k*(h-.9)/2,z);
+      }
+    }
+    return house;
+  }
+  // Same orientation as the school, different footprints and wood shades.
+  const cottageSites=[
+    {x:fx2+15,z:fz2-8,w:9.2,d:7.0,h:3.55},
+    {x:fx2+32,z:fz2-8,w:11.2,d:8.6,h:3.75},
+    {x:fx2+51,z:fz2-8,w:7.7,d:6.5,h:3.25}
+  ];
+  cottageSites.forEach((site,i)=>buildHistoricHouse(site,i));
+
+  // Two late-imperial merchant houses: brick ground floor, timber upper floor.
+  // Their fronts face the school across the village road. Geometry is separate from GLB.
+  const merchantSites=[
+    {x:porchX-14,z:roadZ+roadWidth/2+13+4.4,w:11.4,d:8.8,h:3.55,wood:'#594438',brick:'#a56549',trim:'#d8c49c',roof:'#57524b'},
+    {x:porchX+13,z:roadZ+roadWidth/2+16+5.0,w:13.6,d:10.0,h:3.85,wood:'#81654b',brick:'#a57959',trim:'#d5b68c',roof:'#665c51'}
+  ];
+  function merchantHouse(site,variant){
+    const group=new THREE.Group();
+    group.position.set(site.x,groundHeight(site.x,site.z),site.z);
+    group.rotation.y=Math.PI; // front elevation is -Z in world space
+    cottageGroup.add(group);
+    const {w,d,h}=site;
+    const brick=mat(site.brick), mortar=mat('#d1b19a'), timber=mat(site.wood);
+    const trim=mat(site.trim),dark=mat('#3b302b'),roof=mat(site.roof),glass=mat('#667c81');
+    const stone=mat('#817a6e'), copper=mat('#9a674c');
+    const base=0.25, lower=3.0, upper=h, eave=base+lower+upper+.25;
+    const part=(geo,m,x,y,z)=>housePart(geo,m,group,x,y,z);
+    part(new THREE.BoxGeometry(w+.5,.4,d+.5),stone,0,.2,0);
+    part(new THREE.BoxGeometry(w,lower,d),brick,0,base+lower/2,0);
+    // Subtle brick coursing on the visible front and side faces.
+    for(let k=1;k<14;k++){
+      const y=base+k*lower/14;
+      for(const z of [-d/2-.012,d/2+.012])part(new THREE.BoxGeometry(w,.025,.02),mortar,0,y,z);
+      for(const x of [-w/2-.012,w/2+.012])part(new THREE.BoxGeometry(.02,.025,d),mortar,x,y,0);
+    }
+    part(new THREE.BoxGeometry(w+.18,upper,d+.18),timber,0,base+lower+upper/2,0);
+    // Timber courses, visible rounded ends at corners.
+    for(let k=0;k<Math.floor(upper/.29);k++){
+      const y=base+lower+.15+k*.29;
+      for(const z of [-d/2-.1,d/2+.1]){
+        const log=part(new THREE.CylinderGeometry(.15,.15,w+.36,6),timber,0,y,z);
+        log.rotation.z=Math.PI/2;
+      }
+      for(const x of [-w/2-.1,w/2+.1]){
+        const log=part(new THREE.CylinderGeometry(.15,.15,d+.36,6),timber,x,y,0);
+        log.rotation.x=Math.PI/2;
+      }
+    }
+    // Strong cornice between masonry and timber.
+    part(new THREE.BoxGeometry(w+.65,.18,d+.65),copper,0,base+lower+.02,0);
+    part(new THREE.BoxGeometry(w+.45,.12,d+.45),trim,0,base+lower+.17,0);
+    const ridge=eave+(variant===0?2.45:2.9),run=w/2+1.1;
+    const slope=Math.hypot(run,ridge-eave);
+    for(const side of [-1,1]){
+      const panel=part(new THREE.BoxGeometry(slope,.18,d+1.65),roof,side*run/2,(ridge+eave)/2,0);
+      panel.rotation.z=-side*Math.atan2(ridge-eave,run);
+      for(let j=1;j<10;j++){
+        const seam=part(new THREE.BoxGeometry(slope,.025,.045),dark,side*run/2,(ridge+eave)/2,-(d+1.6)/2+j*(d+1.6)/10);
+        seam.rotation.z=panel.rotation.z;
+      }
+    }
+    const shape=new THREE.Shape();shape.moveTo(-w/2,eave);shape.lineTo(w/2,eave);shape.lineTo(0,ridge);shape.closePath();
+    const gableMat=mat(site.wood);gableMat.side=THREE.DoubleSide;
+    for(const z of [-d/2-.02,d/2+.02])part(new THREE.ShapeGeometry(shape),gableMat,0,0,z);
+    // Windows: tall arched-looking upper frames and white masonry surrounds below.
+    function window(x,y,z,upperFloor){
+      const g=new THREE.Group();g.position.set(x,y,z);group.add(g);
+      const c=upperFloor?trim:mortar;
+      const width=upperFloor?1.52:1.32,height=upperFloor?2.02:1.82;
+      housePart(new THREE.BoxGeometry(width+.26,height+.28,.13),c,g,0,0,0);
+      housePart(new THREE.BoxGeometry(width-.10,height-.14,.15),glass,g,0,0,.10);
+      housePart(new THREE.BoxGeometry(.075,height-.1,.20),c,g,0,0,.20);
+      housePart(new THREE.BoxGeometry(width,.08,.20),c,g,0,0,.20);
+      housePart(new THREE.BoxGeometry(width+.48,.19,.28),c,g,0,height/2+.13,.09);
+      housePart(new THREE.BoxGeometry(width+.42,.16,.28),c,g,0,-height/2-.13,.1);
+      if(upperFloor){
+        // Low-poly carved frame ornaments: pediment and side teeth.
+        housePart(new THREE.CylinderGeometry(.31,.31,.12,7),c,g,0,height/2+.29,.11);
+        for(const sx of [-1,1]){
+          housePart(new THREE.BoxGeometry(.16,height+.38,.16),c,g,sx*(width/2+.14),0,.12);
+          for(let k=0;k<5;k++)housePart(new THREE.BoxGeometry(.25,.095,.16),c,g,sx*(width/2+.15),-.65+k*.33,.20);
+        }
+      }
+    }
+    const n=variant===0?4:5;
+    for(let i=0;i<n;i++){
+      const x=(i-(n-1)/2)*(w/(n+.35));
+      window(x,base+lower*.53,d/2+.10,false);
+      window(x,base+lower+upper*.55,d/2+.15,true);
+    }
+    // Attic dormer in one house; carved gable attic window in the other.
+    if(variant===0){
+      const dormer=part(new THREE.BoxGeometry(2.4,1.75,1.3),timber,0,ridge-.65,d*.10);
+      part(new THREE.BoxGeometry(1.75,1.2,.15),trim,0,ridge-.55,d*.10+.72);
+      part(new THREE.BoxGeometry(1.45,.95,.17),glass,0,ridge-.55,d*.10+.83);
+      part(new THREE.BoxGeometry(.07,1.0,.2),trim,0,ridge-.55,d*.10+.95);
+      const cap=part(new THREE.BoxGeometry(3.1,.18,2.0),roof,0,ridge+.25,d*.10);
+      cap.rotation.z=.04;
+    }else{
+      part(new THREE.BoxGeometry(1.25,1.10,.14),trim,0,eave+.80,d/2+.14);
+      part(new THREE.BoxGeometry(.92,.83,.16),glass,0,eave+.80,d/2+.24);
+      part(new THREE.BoxGeometry(.08,.86,.18),trim,0,eave+.80,d/2+.35);
+    }
+    // Side entrance and simple brick plinth, not obstructing the road.
+    part(new THREE.BoxGeometry(.16,2.2,1.05),dark,w/2+.13,1.35,-d*.20);
+    for(let k=0;k<3;k++)part(new THREE.BoxGeometry(.7,.19,1.6+k*.18),stone,w/2+.5+k*.36,.12+k*.17,-d*.20);
+    return group;
+  }
+  merchantSites.forEach(merchantHouse);
+
+  // Single-tower brick church based on the corrected reference photo.
+  // Its bell tower is centered on the entrance axis, integrated into the nave.
+  const churchSite={x:fx2+18,z:roadZ+roadWidth/2+27,w:31,d:20};
+  function buildChurch(){
+    const site=churchSite;
+    const g=new THREE.Group();
+    g.name='Low-poly single-tower brick church';
+    g.position.set(site.x,groundHeight(site.x,site.z),site.z);
+    g.rotation.y=0; // entrance (local -Z) faces the road
+    cottageGroup.add(g);
+    const brick=mat('#a34f3e'),brickDark=mat('#813d32'),brickLight=mat('#b76550');
+    const white=mat('#d7d0c3'),roof=mat('#485b73',.72),blue=mat('#304d92',.63);
+    const dark=mat('#29272a'),glass=mat('#607784',.35);
+    const gold=new THREE.MeshStandardMaterial({color:'#c6a24e',metalness:.55,roughness:.36});
+    function mesh(geo,m,x,y,z){const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;g.add(o);return o;}
+    function cube(w,h,d,m,x,y,z){return mesh(new THREE.BoxGeometry(w,h,d),m,x,y,z);}
+    function cyl(top,bottom,h,n,m,x,y,z){return mesh(new THREE.CylinderGeometry(top,bottom,h,n),m,x,y,z);}
+    function cross(x,y,z,k){cube(.14*k,2.1*k,.14*k,gold,x,y,z);cube(1.05*k,.13*k,.14*k,gold,x,y+.34*k,z);cube(.63*k,.1*k,.14*k,gold,x,y-.43*k,z).rotation.z=-.22;}
+    // Long rectangular nave: only one steeple, not a second dome.
+    cube(12.8,8.4,29,brick,0,4.2,0);
+    cube(13.4,.36,29.5,white,0,8.48,0);
+    cube(13.6,.24,29.7,brickDark,0,8.82,0);
+    // Two pitched roof slopes, aligned with the church's long axis.
+    for(const side of [-1,1]){
+      const p=cube(7.7,.22,29.9,roof,side*3.55,10.2,0);
+      p.rotation.z=-side*.37;
+    }
+    // Bell tower rises directly from the front bay, centered on the body.
+    const tz=-9.4;
+    cube(8.7,4.5,8.5,brickLight,0,10.95,tz);
+    cube(9.4,.45,9.1,white,0,13.2,tz);
+    cube(7.5,7.1,7.3,brick,0,16.9,tz);
+    cube(8.1,.42,7.9,white,0,20.55,tz);
+    // Open belfry with deep dark arch-like openings.
+    for(const side of [-1,1]){
+      cube(2.35,4.35,.15,dark,0,17.1,tz+side*3.74);
+      cyl(1.18,1.18,.16,12,dark,0,19.26,tz+side*3.78).rotation.x=Math.PI/2;
+      cube(.15,4.25,2.35,dark,side*3.81,17.1,tz);
+      cyl(1.18,1.18,.16,12,dark,side*3.85,19.23,tz).rotation.z=Math.PI/2;
+    }
+    // Tall blue polygonal tent roof, small gold onion and single cross.
+    cyl(3.85,4.35,.45,8,white,0,20.95,tz);
+    mesh(new THREE.ConeGeometry(4.0,7.6,8),blue,0,24.9,tz);
+    cyl(.32,.43,.85,8,gold,0,29.1,tz);
+    mesh(new THREE.SphereGeometry(.92,10,7),gold,0,29.9,tz);
+    cyl(.15,.23,1.4,8,gold,0,31.0,tz);
+    cross(0,32.2,tz,.9);
+    // Arched windows, white surrounds and brick pilasters along the nave.
+    for(const side of [-1,1]){
+      for(const z of [-3.8,1.0,5.8,10.6]){
+        cube(.18,3.4,1.65,white,side*6.5,4.8,z);
+        cube(.21,2.95,1.24,glass,side*6.63,4.75,z);
+        const arch=cyl(.82,.82,.22,12,white,side*6.66,6.35,z);
+        arch.rotation.z=Math.PI/2;
+        cube(.25,.14,1.9,white,side*6.7,3.16,z);
+      }
+      for(const z of [-13.3,-7.0,0,7.0,13.3]){
+        cube(.45,8.15,.52,white,side*6.42,4.2,z);
+      }
+    }
+    // Facade, recessed entrance and low steps toward the road.
+    cube(3.5,4.5,.2,white,0,2.25,-14.62);
+    cube(2.75,3.75,.24,dark,0,1.96,-14.77);
+    for(let i=0;i<3;i++)cube(4.1+i*.55,.18,1.0,white,0,.12+i*.13,-15.0-i*.67);
+    cube(13.3,.28,.42,white,0,7.8,-14.63);
+    // Modest rear altar projection, without a dome.
+    cube(7.2,6.6,3.6,brickLight,0,3.3,16.1);
+    const apseRoof=cube(8.0,.22,4.0,roof,0,7.0,16.1);
+    apseRoof.rotation.z=.05;
+  }
+  buildChurch();
+
+  // Late-imperial two-storey plastered civic building, based on the supplied photo.
+  // School side of the road, near the far +X end beyond the single-storey cottages.
+  const pinkBuildingSite={x:125,z:fz2-18,w:22,d:13};
+  function buildPinkBuilding(){
+    const site=pinkBuildingSite;
+    const g=new THREE.Group();
+    g.name='Two-storey museum (procedural, separate from school)';
+    // Entrance originally faces local +Z; rotate toward school (-X).
+    g.rotation.y=-Math.PI/2;
+    g.position.set(site.x,groundHeight(site.x,site.z),site.z);
+    // Museum entrance faces the school (-X) after the group rotation.
+    cottageGroup.add(g);
+    const plaster=mat('#d7a69c'),plasterLight=mat('#e7c2b5');
+    const plasterShadow=mat('#b9827c'),stucco=mat('#ead1c1');
+    const stone=mat('#8e8477'),roof=mat('#555b57'),glass=mat('#79969d',.25);
+    const frame=mat('#d9ddd5'),dark=mat('#4b514c');
+    const part=(geo,m,x,y,z)=>housePart(geo,m,g,x,y,z);
+    const cube=(w,h,d,m,x,y,z)=>part(new THREE.BoxGeometry(w,h,d),m,x,y,z);
+    const w=site.w,d=site.d,front=d/2;
+    cube(w+.6,.55,d+.6,stone,0,.24,0);
+    cube(w,9.0,d,plaster,0,4.95,0);
+    cube(w+.35,.22,d+.35,plasterLight,0,4.7,0); // storey string course
+    cube(w+.5,.24,d+.5,stucco,0,9.48,0); // cornice
+    cube(w+.75,.20,d+.75,plasterShadow,0,9.72,0);
+    // Slightly pitched hipped roof, with modest overhang.
+    const roofTop=11.15, eave=9.85;
+    const roofGeo=new THREE.BufferGeometry();
+    const roofPts=[
+      [-w/2-.65,eave,-d/2-.65],[w/2+.65,eave,-d/2-.65],
+      [w/2+.65,eave,d/2+.65],[-w/2-.65,eave,d/2+.65],
+      [-w/2+2,roofTop,0],[w/2-2,roofTop,0]
+    ];
+    const idx=[0,1,5,0,5,4, 3,2,5,3,5,4, 0,4,3, 1,2,5];
+    roofGeo.setAttribute('position',new THREE.Float32BufferAttribute(idx.flatMap(i=>roofPts[i]),3));
+    roofGeo.computeVertexNormals();
+    const roofMesh=part(roofGeo,new THREE.MeshStandardMaterial({color:'#515853',roughness:1,side:THREE.DoubleSide}),0,0,0);
+    // Rusticated ground floor: horizontal plaster bands and quoins.
+    for(let y=1.05;y<4.4;y+=.64){
+      cube(w+.07,.095,.13,plasterLight,0,y,front+.04);
+      cube(w+.07,.095,.13,plasterLight,0,y,-front-.04);
+    }
+    for(const x of [-w/2,w/2]){
+      for(let y=.8;y<9.3;y+=.75){
+        cube(.68,.16,.28,plasterLight,x,y,front+.10);
+        cube(.68,.16,.28,plasterLight,x,y,-front-.10);
+      }
+    }
+    // Symmetrical two-storey facade: 7 bays, tall windows and restrained frames.
+    function window(x,y,z,side,upper){
+      const f=side;
+      cube(1.42,upper?2.12:2.00,.14,stucco,x,y,z+f*.08);
+      cube(1.15,upper?1.83:1.72,.16,glass,x,y,z+f*.18);
+      cube(.085,upper?1.86:1.75,.20,frame,x,y,z+f*.29);
+      cube(1.18,.085,.20,frame,x,y,z+f*.29);
+      cube(1.66,.19,.32,stucco,x,y+(upper?1.19:1.13),z+f*.13);
+      cube(1.55,.18,.30,stucco,x,y-(upper?1.13:1.07),z+f*.13);
+      if(!upper){
+        cube(1.76,.10,.27,plasterLight,x,y+1.40,z+f*.13);
+      }
+    }
+    for(let i=0;i<7;i++){
+      const x=(i-3)*2.95;
+      if(i!==3)window(x,2.7,front,1,false);
+      window(x,7.0,front,1,true);
+      window(x,2.7,-front,-1,false);
+      window(x,7.0,-front,-1,true);
+    }
+    for(const side of [-1,1]){
+      const x=side*w/2;
+      for(const z of [-3.6,0,3.6]){
+        const panel=cube(.14,1.9,1.22,stucco,x+side*.06,2.7,z);
+        const pane=cube(.16,1.60,1.00,glass,x+side*.15,2.7,z);
+        const mullion=cube(.20,1.65,.07,frame,x+side*.26,2.7,z);
+        const sill=cube(.28,.15,1.46,stucco,x+side*.12,1.64,z);
+        window;panel;pane;mullion;sill;
+      }
+    }
+    // Entrance, canopy, simple stairs and metal supports on the road-facing side.
+    cube(2.45,3.0,.22,plasterShadow,0,2.0,front+.16);
+    cube(1.95,2.55,.25,dark,0,1.8,front+.32);
+    cube(.075,2.35,.27,frame,0,1.8,front+.48);
+    cube(4.7,.20,2.6,roof,0,3.65,front+1.3);
+    for(const x of [-2.0,2.0]){
+      cube(.11,3.2,.11,dark,x,1.82,front+2.42);
+      cube(.11,.12,2.1,dark,x,3.52,front+1.25);
+    }
+    for(let i=0;i<4;i++){
+      cube(3.35,.18,.78,stone,0,.12+i*.17,front+3.1-i*.64);
+    }
+    // Downpipes at the corners, not modern signage or extensions.
+    const pipe=mat('#aeb6b0',.55);
+    for(const x of [-w/2+.55,w/2-.55]){
+      cube(.11,9.3,.11,pipe,x,5.1,front+.19);
+    }
+    return g;
+  }
+  buildPinkBuilding();
+
+  const nearCottages=(x,z)=>cottageSites.some(site=>
+    Math.abs(x-site.x)<site.w/2+4&&Math.abs(z-site.z)<site.d/2+4) || merchantSites.some(site=>
+    Math.abs(x-site.x)<site.w/2+4&&Math.abs(z-site.z)<site.d/2+4) ||
+    (Math.abs(x-churchSite.x)<churchSite.w/2+5&&Math.abs(z-churchSite.z)<churchSite.d/2+6) ||
+    (Math.abs(x-pinkBuildingSite.x)<pinkBuildingSite.d/2+5&&Math.abs(z-pinkBuildingSite.z)<pinkBuildingSite.w/2+5);
+  // Populate the entire terrain, including the rounded Pokrovka and distant slopes.
+  const floraStart=environment.children.length;
+  const planted=[];
+  function free(x,z,pad){
+    if(x>fx1-pad&&x<fx2+pad&&z>fz1-pad&&z<fz2+pad)return false;
+    if(nearCottages(x,z))return false;
+    if(x>roadStart-3&&x<roadEnd+3&&Math.abs(z-roadCenter(x))<roadHalfWidth(x)+pad)return false;
+    return true;
+  }
+  for(let ix=0;ix<35;ix++)for(let iz=0;iz<30;iz++){
+    const i=ix*30+iz+1000;
+    const x=-205+(ix+rand(i*3))*360/35,z=-155+(iz+rand(i*3+1))*310/30;
+    const density=.43+.22*Math.sin(x*.035+z*.04)*Math.cos(z*.045);
+    if(rand(i*3+2)>density||!free(x,z,5)||planted.some(p=>Math.hypot(p[0]-x,p[1]-z)<6))continue;
+    plantTree(x,z,i);planted.push([x,z]);
+  }
+  for(let i=0;i<1100;i++){
+    const x=-205+rand(i*5+23)*360,z=-155+rand(i*5+24)*310;
+    if(!free(x,z,2)||rand(i*5+25)>.68)continue;
+    plantBush(x,z,i);
+  }
+  const floraMeshes=environment.children.slice(floraStart);
+  const batches=new Map();
+  for(const mesh of floraMeshes){
+    const g=mesh.geometry,p=g.parameters;
+    let key,scale,geo;
+    if(g.type==='IcosahedronGeometry'){key='ico';scale=[p.radius,p.radius,p.radius];geo=()=>new THREE.IcosahedronGeometry(1,0);}
+    else if(g.type==='ConeGeometry'){key='cone';scale=[p.radius,p.height,p.radius];geo=()=>new THREE.ConeGeometry(1,1,7);}
+    else if(g.type==='CylinderGeometry'){key='trunk'+(p.radiusTop/p.radiusBottom).toFixed(3);scale=[p.radiusBottom,p.height,p.radiusBottom];geo=()=>new THREE.CylinderGeometry(p.radiusTop/p.radiusBottom,1,1,7);}
+    else continue;
+    key+=mesh.material.uuid;
+    if(!batches.has(key))batches.set(key,{geo:geo(),mat:mesh.material,matrices:[]});
+    mesh.scale.multiply(new THREE.Vector3(...scale));mesh.updateMatrix();batches.get(key).matrices.push(mesh.matrix.clone());environment.remove(mesh);g.dispose();
+  }
+  for(const b of batches.values()){const m=new THREE.InstancedMesh(b.geo,b.mat,b.matrices.length);b.matrices.forEach((v,i)=>m.setMatrixAt(i,v));m.castShadow=true;m.receiveShadow=true;m.instanceMatrix.needsUpdate=true;environment.add(m);}
+  // Batch grass into four instanced meshes to keep draw calls low.
+  const grassGeo=new THREE.ConeGeometry(1,1,3), dummy=new THREE.Object3D();
+  const grassSets=grassMats.map(m=>new THREE.InstancedMesh(grassGeo,m,2200));
+  const counts=[0,0,0,0];
+  for(let i=0;i<8500;i++){
+    const x=-205+rand(i*7+51)*360,z=-155+rand(i*7+52)*310;
+    if(!free(x,z,.8))continue;
+    const h=.18+rand(i+103)*.48,r=.10+rand(i+21)*.15,k=i%4;
+    dummy.position.set(x,groundHeight(x,z)+h*.5,z);dummy.scale.set(r,h,r);dummy.rotation.y=rand(i+77)*6.283;dummy.updateMatrix();
+    grassSets[k].setMatrixAt(counts[k]++,dummy.matrix);
+  }
+  grassSets.forEach((m,k)=>{m.count=counts[k];m.instanceMatrix.needsUpdate=true;environment.add(m);});
+  return {fx1,fx2,fz1,fz2};
+}
+
+let limits;
+const error=document.getElementById('error');
+new GLTFLoader().load('../red_school1_2.glb',g=>{
+  const model=g.scene;
+  model.name='Original school GLB (unmodified)';
+  scene.add(model);
+  model.updateMatrixWorld(true);
+  const bb=new THREE.Box3().setFromObject(model);
+  const size=bb.getSize(new THREE.Vector3()),center=bb.getCenter(new THREE.Vector3());
+  schoolCenter={x:center.x,z:center.z};
+  model.position.x-=center.x;
+  model.position.z-=center.z;
+  model.position.y-=bb.min.y;
+  model.updateMatrixWorld(true);
+  schoolBox=new THREE.Box3().setFromObject(model);
+  const s=schoolBox.getSize(new THREE.Vector3());
+  bounds={
+    minX:schoolBox.min.x,maxX:schoolBox.max.x,minZ:schoolBox.min.z,maxZ:schoolBox.max.z
+  };
+  model.traverse(o=>{
+    if(o.isMesh){
+      o.castShadow=true;
+      o.receiveShadow=true;
+    }
+  });
+  limits=makeEnvironment();
+  const targetHeight=Math.max(1.5,Math.min(s.y*.38,12));
+  controls.target.set(0,targetHeight,0);
+  const radius=Math.max(s.x,s.z)*1.6;
+  camera.position.set(radius*.8,targetHeight+radius*.48,-radius);
+  controls.minDistance=Math.max(3,Math.min(s.x,s.z)*.32);
+  controls.maxDistance=100;
+  controls.update();
+  console.info('School model dimensions:',s);
+  renderer.render(scene,camera);
+  notify('school:ready');
+},e=>{if(e.total>0)notify('school:progress',e.loaded/e.total);},e=>{
+  notify('school:error');
+  error.style.display='block';
+  error.textContent='Не удалось загрузить red_school1_2.glb. Файл модели должен находиться в корне проекта, на уровень выше папки red-school-viewer. Запускайте через HTTP-сервер.';
+  console.error(e)
+});
+function animate(){
+  requestAnimationFrame(animate);
+  if(document.hidden)return;
+  controls.update();
+  // OrbitControls can pan, but the camera must never cross the terrain.
+  const minCameraY=groundHeight(camera.position.x,camera.position.z)+.75;
+  if(camera.position.y<minCameraY){
+    camera.position.y=minCameraY;
+    controls.update();
+  }
+  renderer.render(scene,camera);
+}
+animate();
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight)
+});
+</script>
+</body>
+</html>
