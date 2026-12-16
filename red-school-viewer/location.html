@@ -77,6 +77,24 @@ renderer.toneMappingExposure=1.35;
 document.body.appendChild(renderer.domElement);
 const camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.1,600);
 const controls=new OrbitControls(camera,renderer.domElement);
+// Capture the current orbit camera for setting the initial view.
+addEventListener('keydown', async (event) => {
+  if (event.key !== 'F4' || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  const data = JSON.stringify({position: camera.position.toArray(), target: controls.target.toArray()}, null, 2);
+  console.log('Camera preset:', data);
+  try {
+    await navigator.clipboard.writeText(data);
+    const notice = document.createElement('div');
+    notice.textContent = 'Координаты камеры скопированы';
+    notice.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:9999;background:#222;color:white;padding:10px 16px;border-radius:6px;pointer-events:none;font:14px sans-serif';
+    document.body.appendChild(notice);
+    setTimeout(() => notice.remove(), 2200);
+  } catch (_) {
+    window.prompt('Скопируйте координаты камеры:', data);
+  }
+});
+
 controls.enableDamping=true;
 controls.dampingFactor=.075;
 controls.minPolarAngle=.08;
@@ -785,10 +803,8 @@ new GLTFLoader().load('../red_school1_2.glb',g=>{
     }
   });
   limits=makeEnvironment();
-  const targetHeight=Math.max(1.5,Math.min(s.y*.38,12));
-  controls.target.set(0,targetHeight,0);
-  const radius=Math.max(s.x,s.z)*1.6;
-  camera.position.set(radius*.8,targetHeight+radius*.48,-radius);
+  controls.target.set(0,6.562958176136017,0);
+  camera.position.set(-68.66346109961923,8.390677007816057,25.059768871457056);
   controls.minDistance=Math.max(3,Math.min(s.x,s.z)*.32);
   controls.maxDistance=100;
   controls.update();
