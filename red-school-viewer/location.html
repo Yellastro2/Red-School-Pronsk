@@ -730,6 +730,22 @@ function makeEnvironment(){
   // Populate the entire terrain, including the rounded Pokrovka and distant slopes.
   const floraStart=environment.children.length;
   const planted=[];
+  function yardFree(x,z,pad){
+    if(x<fx1+pad||x>fx2-pad||z<fz1+pad||z>fz2-pad)return false;
+    if(x>minX-pad&&x<maxX+pad&&z>minZ-pad&&z<maxZ+pad)return false;
+    if(Math.abs(x-porchX)<2.5+pad&&z>maxZ-pad)return false;
+    return true;
+  }
+  for(let i=0;i<180;i++){
+    const x=fx1+rand(i*7+17001)*(fx2-fx1),z=fz1+rand(i*7+17002)*(fz2-fz1);
+    if(planted.length>=22)break;
+    if(!yardFree(x,z,5)||planted.some(p=>Math.hypot(p[0]-x,p[1]-z)<7))continue;
+    plantTree(x,z,i+3000);planted.push([x,z]);
+  }
+  for(let i=0;i<100;i++){
+    const x=fx1+rand(i*7+18001)*(fx2-fx1),z=fz1+rand(i*7+18002)*(fz2-fz1);
+    if(yardFree(x,z,2))plantBush(x,z,i+4000);
+  }
   function free(x,z,pad){
     if(x>fx1-pad&&x<fx2+pad&&z>fz1-pad&&z<fz2+pad)return false;
     if(nearCottages(x,z))return false;
@@ -764,11 +780,13 @@ function makeEnvironment(){
   for(const b of batches.values()){const m=new THREE.InstancedMesh(b.geo,b.mat,b.matrices.length);b.matrices.forEach((v,i)=>m.setMatrixAt(i,v));m.castShadow=true;m.receiveShadow=true;m.instanceMatrix.needsUpdate=true;environment.add(m);}
   // Batch grass into four instanced meshes to keep draw calls low.
   const grassGeo=new THREE.ConeGeometry(1,1,3), dummy=new THREE.Object3D();
-  const grassSets=grassMats.map(m=>new THREE.InstancedMesh(grassGeo,m,2200));
+  const grassSets=grassMats.map(m=>new THREE.InstancedMesh(grassGeo,m,2500));
   const counts=[0,0,0,0];
-  for(let i=0;i<8500;i++){
-    const x=-205+rand(i*7+51)*360,z=-155+rand(i*7+52)*310;
-    if(!free(x,z,.8))continue;
+  for(let i=0;i<9500;i++){
+    const yard=i>=8500;
+    const x=yard?fx1+rand(i*7+51)*(fx2-fx1):-205+rand(i*7+51)*360;
+    const z=yard?fz1+rand(i*7+52)*(fz2-fz1):-155+rand(i*7+52)*310;
+    if(yard?!yardFree(x,z,.8):!free(x,z,.8))continue;
     const h=.18+rand(i+103)*.48,r=.10+rand(i+21)*.15,k=i%4;
     dummy.position.set(x,groundHeight(x,z)+h*.5,z);dummy.scale.set(r,h,r);dummy.rotation.y=rand(i+77)*6.283;dummy.updateMatrix();
     grassSets[k].setMatrixAt(counts[k]++,dummy.matrix);
